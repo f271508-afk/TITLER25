@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>磁磚計畫 CAD 匯入版 v11.4</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dxf-parser@1.1.2/dist/dxf-parser.min.js"></script>
+    <style>
+        body { background-color: #f1f5f9; font-family: 'Inter', 'Microsoft JhengHei', system-ui, sans-serif; }
+        .canvas-bg { background-color: #f8fafc; background-image: radial-gradient(#cbd5e1 1px, transparent 1px); background-size: 24px 24px; }
+        .panel { background: white; border-radius: 16px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); border: 1px solid #e2e8f0; }
+        .input-group label { display: block; font-size: 0.8rem; font-weight: 700; color: #64748b; margin-bottom: 0.2rem; text-transform: uppercase; }
+        .input-group input { width: 100%; border: 1px solid #cbd5e1; border-radius: 8px; padding: 0.4rem 0.6rem; font-size: 0.9rem; outline: none; transition: all 0.2s; }
+        .input-group input:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1); }
+        .section-title { font-size: 0.875rem; font-weight: 800; color: #1e293b; border-left: 4px solid #2563eb; padding-left: 0.75rem; margin-bottom: 1rem; margin-top: 1.5rem; }
+        .loading-overlay { display: none; position: absolute; inset: 0; background: rgba(255,255,255,0.85); z-index: 50; align-items: center; justify-content: center; border-radius: 12px; backdrop-filter: blur(2px); }
+        .error-box { display: none; background: #fee2e2; border: 1px solid #ef4444; color: #b91c1c; padding: 1rem; border-radius: 8px; margin-bottom: 1rem; font-size: 0.85rem; line-height: 1.5; }
+    </style>
+</head>
+<body class="p-4 md:p-6">
+    <div class="max-w-7xl mx-auto">
+        <header class="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4 bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
+            <div>
+                <h1 class="text-2xl font-black text-slate-800 tracking-tight">磁磚計畫 CAD 匯入版 <span class="text-blue-600 text-base">v11.4</span></h1>
+            </div>
+            <button onclick="exportPDF(this)" class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2.5 rounded-xl font-bold shadow-md transition no-print">匯出 PDF 報告</button>
+        </header>
+
+        <div id="error-display" class="error-box"></div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <!-- 控制面板 -->
+            <div class="lg:col-span-4 space-y-4 no-print">
+                <div class="panel p-5">
+                    <div class="bg-blue-50 p-4 rounded-xl border border-blue-100 mb-4">
+                        <div id="upload-controls">
+                            <input type="file" id="dxf-upload" accept=".dxf" class="hidden" onchange="handleDXFUpload(event)">
+                            <button onclick="document.getElementById('dxf-upload').click()" class="w-full bg-blue-600 text-white py-2.5 rounded-lg font-bold hover:bg-blue-700 transition">上傳 DXF 平面圖</button>
+                        </div>
+                        <div id="clear-controls" class="hidden">
+                            <button onclick="clearDXFData()" class="w-full bg-red-100 text-red-600 py-2.5 rounded-lg font-bold hover:bg-red-200 transition border border-red-200">清除平面圖數據</button>
+                        </div>
+                        <p id="file-status" class="text-[10px] text-blue-500 mt-2 text-center font-bold italic">建議格式: AutoCAD 2013 DXF (ASCII)</p>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-3">
+                        <div class="input-group"><label>工程地點</label><input type="text" id="header-work-location" placeholder="輸入地點" oninput="updateAll()"></div>
+                        <div class="input-group"><label>施作項目</label><input type="text" id="header-work-item" placeholder="輸入項目" oninput="updateAll()"></div>
+                    </div>
+
+                    <h3 class="section-title">磁磚規格與縫寬 (cm)</h3>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div class="input-group"><label>磁磚長度</label><input type="number" id="tile-w-net" value="60" oninput="updateAll()"></div>
+                        <div class="input-group"><label>磁磚寬度</label><input type="number" id="tile-h-net" value="60" oninput="updateAll()"></div>
+                        <div class="input-group"><label>縫寬 (X)</label><input type="number" id="tile-gap-x" value="0.2" step="0.05" oninput="updateAll()"></div>
+                        <div class="input-group"><label>縫寬 (Y)</label><input type="number" id="tile-gap-y" value="0.2" step="0.05" oninput="updateAll()"></div>
+                    </div>
+
+                    <h3 class="section-title">起磚點偏移 (cm)</h3>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div class="input-group"><label>X 偏移</label><input type="number" id="offset-x" value="0" oninput="updateAll()"></div>
+                        <div class="input-group"><label>Y 偏移</label><input type="number" id="offset-y" value="0" oninput="updateAll()"></div>
+                    </div>
+
+                    <div class="mt-6 space-y-4">
+                        <div class="input-group"><label>損耗率 (%)</label><input type="number" id="waste-rate" value="0" oninput="updateAll()"></div>
+                        
+                        <div class="p-4 bg-slate-900 text-white rounded-xl space-y-2">
+                            <div class="flex justify-between text-[11px] opacity-70"><span>整磚需求 (≥1/2)</span><span id="calc-full-tiles">0 片</span></div>
+                            <div class="flex justify-between text-[11px] opacity-70"><span>裁切損耗 (<1/2)</span><span id="calc-half-tiles" class="text-orange-400">0 片</span></div>
+                            <div class="flex justify-between font-bold text-base text-blue-400 border-t border-slate-700 pt-2 mt-1"><span>需求數量</span><span id="calc-total-tiles">0 片</span></div>
+                            <div class="flex justify-between text-[11px] font-bold text-emerald-400 border-t border-slate-800 pt-2">
+                                <span>總損耗</span>
+                                <span id="calc-design-waste">0.00 %</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 繪圖預覽區 -->
+            <div id="capture-area" class="lg:col-span-8 bg-white p-6 rounded-2xl shadow-sm border border-slate-200 flex flex-col relative">
+                <div id="loader" class="loading-overlay">
+                    <div class="text-center">
+                        <div class="inline-block animate-spin rounded-full h-8 w-8 border-4 border-blue-600 border-t-transparent mb-2"></div>
+                        <p class="font-bold text-slate-600 block">幾何運算中...</p>
+                    </div>
+                </div>
+                
+                <div class="mb-4 border-b-2 border-slate-900 pb-3 flex justify-between items-end">
+                    <div>
+                        <h2 class="text-xl font-black">磁磚鋪貼計畫圖</h2>
+                        <p class="text-[10px] text-slate-500">工程：<span id="disp-work-location" class="text-slate-800 font-bold">--</span> | 項目：<span id="disp-work-item" class="text-slate-800 font-bold">--</span></p>
+                    </div>
+                </div>
+
+                <div class="relative canvas-bg rounded-xl border border-slate-300 overflow-hidden flex-grow" style="min-height: 450px;">
+                    <canvas id="mainCanvas" class="w-full h-full"></canvas>
+                    <div class="absolute bottom-3 right-3 bg-white/80 backdrop-blur px-3 py-2 rounded-lg border text-[10px] space-y-1 shadow-sm">
+                        <div class="flex items-center gap-2"><span class="w-3 h-3 bg-blue-600 rounded"></span><span>整磚 (≥50%)</span></div>
+                        <div class="flex items-center gap-2"><span class="w-3 h-3 bg-orange-500 rounded"></span><span>裁切磚 (<50%)</span></div>
+                    </div>
+                </div>
+
+                <div class="mt-4 grid grid-cols-4 gap-3">
+                    <div class="p-3 bg-slate-50 rounded-lg border text-center">
+                        <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">淨面積</p>
+                        <p id="stat-net-area" class="text-sm font-black text-slate-700">0.00 m²</p>
+                    </div>
+                    <div class="p-3 bg-blue-50 rounded-lg border border-blue-100 text-center">
+                        <p class="text-[10px] font-bold text-blue-400 uppercase tracking-widest">整磚數</p>
+                        <p id="stat-full-count" class="text-sm font-black text-blue-700">0</p>
+                    </div>
+                    <div class="p-3 bg-orange-50 rounded-lg border border-orange-100 text-center">
+                        <p class="text-[10px] font-bold text-orange-400 uppercase tracking-widest">裁切磚</p>
+                        <p id="stat-half-count" class="text-sm font-black text-orange-700">0</p>
+                    </div>
+                    <div class="p-3 bg-green-50 rounded-lg border border-green-100 text-center">
+                        <p class="text-[10px] font-bold text-green-500 uppercase tracking-widest">總數量</p>
+                        <p id="stat-buy-tiles" class="text-sm font-black text-green-700">0</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('mainCanvas');
+        const ctx = canvas.getContext('2d');
+        const loader = document.getElementById('loader');
+        const errorDisplay = document.getElementById('error-display');
+        
+        let dxfEntities = [];
+        let polygonPaths = [];
+        let dxfBounds = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+        let totalPolygonArea = 0; 
+        let fullTileCount = 0;
+        let halfTileCount = 0;
+
+        function showLoader(show) {
+            loader.style.display = show ? 'flex' : 'none';
+        }
+
+        function showError(msg) {
+            if (msg) {
+                errorDisplay.innerText = msg;
+                errorDisplay.style.display = 'block';
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            } else {
+                errorDisplay.style.display = 'none';
+            }
+        }
+
+        function clearDXFData() {
+            dxfEntities = [];
+            polygonPaths = [];
+            dxfBounds = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+            totalPolygonArea = 0;
+            fullTileCount = 0;
+            halfTileCount = 0;
+            document.getElementById('dxf-upload').value = "";
+            document.getElementById('file-status').innerText = "建議格式: AutoCAD 2013 DXF (ASCII)";
+            document.getElementById('upload-controls').classList.remove('hidden');
+            document.getElementById('clear-controls').classList.add('hidden');
+            updateAll();
+        }
+
+        async function handleDXFUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            showError(null);
+            showLoader(true);
+            
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const content = e.target.result;
+                if (content.includes("AutoCAD Binary DXF") || content.charCodeAt(0) === 0) {
+                    showError("「無法匯入」原因：偵測到二進位 (Binary) DXF。");
+                    showLoader(false);
+                    return;
+                }
+                try {
+                    const parser = new DxfParser();
+                    const dxf = parser.parseSync(content);
+                    if (dxf && dxf.entities) {
+                        dxfEntities = dxf.entities.filter(ent => 
+                            ent.type === 'LWPOLYLINE' || ent.type === 'POLYLINE' || ent.type === 'LINE'
+                        );
+                        if (dxfEntities.length === 0) {
+                            showError('檔案中沒有可分析的多段線幾何。');
+                        } else {
+                            extractPolygonPaths();
+                            calculateDXFStats();
+                            document.getElementById('upload-controls').classList.add('hidden');
+                            document.getElementById('clear-controls').classList.remove('hidden');
+                            updateAll();
+                            document.getElementById('file-status').innerText = `已成功匯入: ${file.name}`;
+                        }
+                    }
+                } catch (err) { 
+                    showError("匯入失敗：" + err.message);
+                } finally {
+                    showLoader(false);
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        function calculateArea(points) {
+            let area = 0;
+            for (let i = 0; i < points.length; i++) {
+                let j = (i + 1) % points.length;
+                area += points[i].x * points[j].y;
+                area -= points[j].x * points[i].y;
+            }
+            return Math.abs(area) / 2;
+        }
+
+        function extractPolygonPaths() {
+            polygonPaths = [];
+            dxfEntities.forEach(ent => {
+                if (ent.vertices && ent.vertices.length >= 2) {
+                    const path = ent.vertices.map(v => ({ x: v.x, y: v.y }));
+                    polygonPaths.push(path);
+                }
+            });
+        }
+
+        function isPointInPolygon(pt, poly) {
+            let inside = false;
+            for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+                const xi = poly[i].x, yi = poly[i].y;
+                const xj = poly[j].x, yj = poly[j].y;
+                const intersect = ((yi > pt.y) !== (yj > pt.y)) && (pt.x < (xj - xi) * (pt.y - yi) / (yj - yi) + xi);
+                if (intersect) inside = !inside;
+            }
+            return inside;
+        }
+
+        function getTileVisibilityRatio(x, y, tw, th) {
+            const b = 0.05; 
+            const samples = [{x: x+b, y: y-b}, {x: x+tw-b, y: y-b}, {x: x+b, y: y-th+b}, {x: x+tw-b, y: y-th+b}, {x: x+tw/2, y: y-th/2}];
+            let inPoints = 0;
+            for (let pt of samples) {
+                for (let poly of polygonPaths) {
+                    if (isPointInPolygon(pt, poly)) { inPoints++; break; }
+                }
+            }
+            return inPoints / samples.length;
+        }
+
+        function calculateDXFStats() {
+            if (dxfEntities.length === 0) return;
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            let tempAreaSum = 0;
+            dxfEntities.forEach(ent => {
+                if (ent.vertices) {
+                    ent.vertices.forEach(v => {
+                        minX = Math.min(minX, v.x); minY = Math.min(minY, v.y);
+                        maxX = Math.max(maxX, v.x); maxY = Math.max(maxY, v.y);
+                    });
+                    if (ent.vertices.length >= 3) tempAreaSum += calculateArea(ent.vertices);
+                }
+            });
+            dxfBounds = { minX, minY, maxX, maxY };
+            totalPolygonArea = tempAreaSum;
+        }
+
+        function updateAll() {
+            const container = canvas.parentNode;
+            if (!container) return;
+            canvas.width = container.clientWidth;
+            canvas.height = container.clientHeight;
+            draw();
+            syncData();
+        }
+
+        function drawLabel(text, x, y, angle, color = '#1e293b', bgColor = 'rgba(255, 255, 255, 0.85)') {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(angle);
+            ctx.font = 'bold 10px Inter, sans-serif';
+            const textWidth = ctx.measureText(text).width;
+            ctx.fillStyle = bgColor;
+            ctx.fillRect(-textWidth/2 - 4, -8, textWidth + 8, 16);
+            ctx.fillStyle = color;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, 0, 0);
+            ctx.restore();
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            if (dxfEntities.length === 0) return;
+
+            const dxfW = dxfBounds.maxX - dxfBounds.minX;
+            const dxfH = dxfBounds.maxY - dxfBounds.minY;
+            if (dxfW <= 0 || dxfH <= 0) return;
+
+            const pad = 60;
+            const scale = Math.min((canvas.width - pad*2)/dxfW, (canvas.height - pad*2)/dxfH);
+            const ox = (canvas.width - dxfW * scale) / 2 - dxfBounds.minX * scale;
+            const oy = (canvas.height - dxfH * scale) / 2 + dxfBounds.maxY * scale;
+
+            const tw = (parseFloat(document.getElementById('tile-w-net').value) || 60) + (parseFloat(document.getElementById('tile-gap-x').value) || 0);
+            const th = (parseFloat(document.getElementById('tile-h-net').value) || 60) + (parseFloat(document.getElementById('tile-gap-y').value) || 0);
+            const offX = parseFloat(document.getElementById('offset-x').value) || 0;
+            const offY = parseFloat(document.getElementById('offset-y').value) || 0;
+            
+            fullTileCount = 0; halfTileCount = 0;
+            const startX = dxfBounds.minX + offX;
+            const startY = dxfBounds.maxY - offY;
+
+            // Draw grid
+            if (tw > 0 && th > 0) {
+                const xGridStart = startX - Math.ceil((startX - dxfBounds.minX)/tw) * tw;
+                const yGridStart = startY + Math.ceil((dxfBounds.maxY - startY)/th) * th;
+
+                for (let x = xGridStart; x <= dxfBounds.maxX; x += tw) {
+                    for (let y = yGridStart; y >= dxfBounds.minY; y -= th) {
+                        const ratio = getTileVisibilityRatio(x, y, tw, th);
+                        if (ratio > 0.01) {
+                            ctx.save();
+                            if (ratio < 0.5) {
+                                ctx.fillStyle = 'rgba(249, 115, 22, 0.25)';
+                                halfTileCount++;
+                            } else {
+                                ctx.fillStyle = 'rgba(37, 99, 235, 0.05)';
+                                fullTileCount++;
+                            }
+                            ctx.strokeStyle = 'rgba(100, 116, 139, 0.15)';
+                            ctx.lineWidth = 0.3;
+                            ctx.strokeRect(x * scale + ox, -y * scale + oy, tw * scale, th * scale);
+                            ctx.fillRect(x * scale + ox, -y * scale + oy, tw * scale, th * scale);
+                            ctx.restore();
+                        }
+                    }
+                }
+            }
+
+            // Draw lines and labels
+            dxfEntities.forEach(ent => {
+                if (!ent.vertices || ent.vertices.length < 2) return;
+                ctx.strokeStyle = '#1e293b';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(ent.vertices[0].x * scale + ox, -ent.vertices[0].y * scale + oy);
+                for(let i=1; i<ent.vertices.length; i++) {
+                    ctx.lineTo(ent.vertices[i].x * scale + ox, -ent.vertices[i].y * scale + oy);
+                }
+                if (ent.shape || ent.closed) ctx.closePath();
+                ctx.stroke();
+
+                const len = ent.vertices.length;
+                
+                // Edge labels only (no coordinates)
+                for(let i=0; i < (ent.closed || ent.shape ? len : len - 1); i++) {
+                    const p1 = ent.vertices[i];
+                    const p2 = ent.vertices[(i + 1) % len];
+                    const dx = p2.x - p1.x;
+                    const dy = p2.y - p1.y;
+                    const dist = Math.sqrt(dx*dx + dy*dy);
+                    if (dist > 5) { 
+                        const mx = (p1.x + p2.x) / 2;
+                        const my = (p1.y + p2.y) / 2;
+                        let angle = Math.atan2(-dy, dx);
+                        if (angle > Math.PI/2) angle -= Math.PI;
+                        if (angle < -Math.PI/2) angle += Math.PI;
+                        drawLabel(`${dist.toFixed(1)} cm`, mx * scale + ox, -my * scale + oy, angle);
+                    }
+                }
+            });
+
+            // Boundary labels
+            ctx.setLineDash([5, 5]);
+            ctx.strokeStyle = 'rgba(37, 99, 235, 0.3)';
+            ctx.strokeRect(dxfBounds.minX * scale + ox, -dxfBounds.maxY * scale + oy, dxfW * scale, dxfH * scale);
+            ctx.setLineDash([]);
+            drawLabel(`總長: ${dxfW.toFixed(1)} cm`, (dxfBounds.minX + dxfBounds.maxX)/2 * scale + ox, -dxfBounds.maxY * scale + oy - 15, 0);
+            drawLabel(`總寬: ${dxfH.toFixed(1)} cm`, dxfBounds.minX * scale + ox - 25, -(dxfBounds.minY + dxfBounds.maxY)/2 * scale + oy, -Math.PI/2);
+        }
+
+        function syncData() {
+            document.getElementById('disp-work-location').innerText = document.getElementById('header-work-location').value || '--';
+            document.getElementById('disp-work-item').innerText = document.getElementById('header-work-item').value || '--';
+            const wasteInput = (parseFloat(document.getElementById('waste-rate').value) / 100) || 0;
+            const areaM2 = totalPolygonArea / 10000;
+            const buyQty = Math.ceil((fullTileCount + (halfTileCount * 0.5)) * (1 + wasteInput));
+            const tw = (parseFloat(document.getElementById('tile-w-net').value) || 60) + (parseFloat(document.getElementById('tile-gap-x').value) || 0);
+            const th = (parseFloat(document.getElementById('tile-h-net').value) || 60) + (parseFloat(document.getElementById('tile-gap-y').value) || 0);
+            const singleTileAreaM2 = (tw * th) / 10000;
+            let designWaste = 0;
+            if (areaM2 > 0 && singleTileAreaM2 > 0) {
+                const theoreticalQty = areaM2 / singleTileAreaM2;
+                designWaste = (buyQty / theoreticalQty) - 1;
+            }
+            document.getElementById('calc-full-tiles').innerText = `${fullTileCount} 片`;
+            document.getElementById('calc-half-tiles').innerText = `${halfTileCount} 片`;
+            document.getElementById('calc-total-tiles').innerText = `${buyQty} 片`;
+            document.getElementById('calc-design-waste').innerText = `${(designWaste * 100).toFixed(2)} %`;
+            document.getElementById('stat-net-area').innerText = `${areaM2.toFixed(2)} m²`;
+            document.getElementById('stat-full-count').innerText = fullTileCount;
+            document.getElementById('stat-half-count').innerText = halfTileCount;
+            document.getElementById('stat-buy-tiles').innerText = buyQty;
+        }
+
+        async function exportPDF(btn) {
+            btn.disabled = true;
+            btn.innerText = "產生中...";
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF('l', 'mm', 'a4');
+            const capture = await html2canvas(document.getElementById('capture-area'), { scale: 2 });
+            doc.addImage(capture.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, 297, 210);
+            doc.save(`磁磚計畫書_v11.4_${Date.now()}.pdf`);
+            btn.disabled = false;
+            btn.innerText = "匯出 PDF 報告";
+        }
+
+        window.onresize = updateAll;
+        window.onload = updateAll;
+    </script>
+</body>
+</html>
